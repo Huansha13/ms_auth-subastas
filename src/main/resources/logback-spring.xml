@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <springProperty name="application-name" source="spring.application.name"/>
+    <springProperty name="application-profile" source="spring.profiles.active"/>
+    <property name="logstash-host" value="${LOGSTASH_HOST:-logstash}"/>
+    <property name="logstash-port" value="${LOGSTASH_PORT:-4560}"/>
+    <property name="proyect-name" value="ebiz"/>
+    <property name="LOG_PATH" value="${LOG_DIR:-${user.home}/logs}"/>
+    <property name="PATH" value="${LOG_PATH}/${application-name}"/>
+    <property name="ARCHIVED-PATH" value="${PATH}/archived"/>
+    <timestamp key="byMillis" datePattern="yyyyMMdd'T'HHmmssSSS"/>
+    <shutdownHook class="ch.qos.logback.core.hook.DefaultShutdownHook"/>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="ch.qos.logback.classic.encoder.PatternLayoutEncoder">
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%-5level] [%t] %c{1} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <springProfile name="dev,qa,prd">
+        <appender name="FILE-LOG" class="ch.qos.logback.core.rolling.RollingFileAppender">
+            <file>${PATH}/file_log-${HOSTNAME}.log</file>
+            <encoder class="ch.qos.logback.classic.encoder.PatternLayoutEncoder">
+                <Pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%-5level] [%t] %c{1} - %msg%n</Pattern>
+            </encoder>
+            <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+                <!-- rollover daily -->
+                <fileNamePattern>${ARCHIVED-PATH}/file_log-${HOSTNAME}-%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+                <maxFileSize>50MB</maxFileSize>
+                <maxHistory>15</maxHistory>
+                <totalSizeCap>1GB</totalSizeCap>
+            </rollingPolicy>
+        </appender>
+    </springProfile>
+
+    <springProfile name="local,default">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
+
+    <springProfile name="dev,qa,prd">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+            <appender-ref ref="FILE-LOG"/>
+        </root>
+    </springProfile>
+</configuration>

@@ -1,0 +1,116 @@
+trigger:
+  branches:
+    include:
+      - develop
+      - qa
+      - main
+
+  paths:
+    exclude:
+      - 'azure-pipelines*.yml' 
+
+variables:
+- name: configFile
+  value: './manifests/deployment.yml'
+- name: configFileTemp
+  value: '$(Pipeline.Workspace)/subastas-deployment-patched.yaml'
+- name: configFileService
+  value: './manifests/service.yml'  
+- name: imageRepository
+  value: 'ms_administrador_empresa'
+- name: imageTag
+  value: '$(Build.SourceBranchName)-$(Build.BuildId)'
+- name: dockerfile
+  value: './Dockerfile'
+- name: buildContext
+  value: './'
+- ${{ if eq(variables['Build.SourceBranchName'], 'develop') }}:
+  - group: subastas-ms-dev
+- ${{ if eq(variables['Build.SourceBranchName'], 'qa') }}:
+  - group: subastas-ms-qa
+- ${{ if eq(variables['Build.SourceBranchName'], 'main') }}:
+  - group: subastas-ms-prd    
+
+stages:
+- stage: BuildPush
+  displayName: Build & Push Image
+  jobs:
+  - job: dockerBuildPush
+    displayName: Docker build/push
+    steps:
+    - checkout: self
+ 
+    - task: Docker@2
+      displayName: Build and Push to ACR
+      inputs:
+        containerRegistry: '$(acrServiceConnection)'   # ACR service connection name
+        repository: '$(imageRepository)'
+        command: 'buildAndPush'
+        Dockerfile: '$(dockerfile)'
+        buildContext: '$(buildContext)'
+        tags: |
+          $(imageTag)
+ 
+    # Expose the full image name to next stage
+    - script: |
+        echo "##vso[task.setvariable variable=fullImage;isOutput=true]$(acrLoginServer)/$(imageRepository):$(imageTag)"
+      name: outvars
+
+- stage: Deploy
+  displayName: Deploy to AKS
+  dependsOn: BuildPush
+  variables:
+    fullImage: $[ stageDependencies.BuildPush.dockerBuildPush.outputs['outvars.fullImage'] ]
+
+  jobs:
+  - job: apply
+    displayName: kubectl apply
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    - checkout: self
+ 
+    - task: KubectlInstaller@0
+      displayName: Install kubectl (latest)
+      inputs:
+        kubectlVersion: 'latest'
+ 
+    - task: Kubernetes@1
+      displayName: Set context (via service connection)
+      inputs:
+        connectionType: 'Kubernetes Service Connection'
+        kubernetesServiceEndpoint: '$(k8sServiceConnection)'
+        namespace: '$(k8sNamespace)'
+        command: 'login'
+
+    - script: |
+        set -e
+        sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.3/yq_linux_amd64
+        sudo chmod +x /usr/local/bin/yq
+
+        cp "$(configFile)" "$(configFileTemp)"
+
+        # patch first container image in the Deployment
+        yq -i '.spec.template.spec.containers[0].image = "$(fullImage)"' "$(configFileTemp)"
+
+        echo "Patched Deployment image -> $(fullImage)"
+      displayName: Patch Deployment image
+ 
+    - script: |
+        set -e
+        MICROSERVICE_NAME=$(yq '.metadata.name' $(configFile))
+        kubectl apply -n "$(k8sNamespace)" -f "$(configFileTemp)"
+        kubectl apply -n "$(k8sNamespace)" -f "$(configFileService)"
+         echo "🔧 Inyectando variables de entorno..."
+        kubectl set env deployment/$MICROSERVICE_NAME \
+          SPRING_PROFILES_ACTIVE="$(SPRING_PROFILES_ACTIVE)" \
+          CONFIG_SERVER_URI="$(CONFIG_SERVER_URI)" \
+          -n "$(k8sNamespace)"
+        kubectl rollout status deployment/$MICROSERVICE_NAME -n "$(k8sNamespace)" --timeout=120s
+        echo "✅ Deployment updated"
+        echo "✅ Profile: $(SPRING_PROFILES_ACTIVE)"
+        echo "✅ Config Server: $(CONFIG_SERVER_URI)"
+      displayName: Apply Deployment and wait
+
+
+

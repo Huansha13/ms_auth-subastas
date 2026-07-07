@@ -1,0 +1,29 @@
+apiVersion : apps/v1
+kind: Deployment
+metadata:
+  name: ms-administrador-empresa
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ms-administrador-empresa
+  template:
+    metadata:
+      labels:
+        app: ms-administrador-empresa
+    spec:
+      containers:
+        - name: ms-administrador-empresa
+          image: ebizcrsubastasdev.azurecr.io/ms-administrador-empresa
+          ports:
+          - containerPort: 80
+          env:
+            - name: LOG_DIR
+              value: "/etc/logs"
+          volumeMounts:
+            - name: logs
+              mountPath: /etc/logs
+      volumes:
+        - name: logs
+          persistentVolumeClaim:
+            claimName: logs-pvc
