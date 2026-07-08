@@ -2,7 +2,7 @@ package com.subasta.ms_auth.infrastructure.adapter.cache;
 
 import com.subasta.ms_auth.application.port.out.bd.ILoginAttemptRepository;
 import com.subasta.ms_auth.application.port.out.cache.ILoginAttemptCache;
-import com.subasta.ms_auth.shared.AuthProperties;
+import com.subasta.ms_auth.infrastructure.config.AuthProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Primary;

@@ -1,8 +1,9 @@
 package com.subasta.ms_auth.infrastructure.adapter.auth;
 
 import com.subasta.ms_auth.application.port.out.auth.IAzureAdCiamClient;
-import com.subasta.ms_auth.shared.CiamProperties;
-import com.subasta.ms_auth.shared.LoginMessage;
+import com.subasta.ms_auth.infrastructure.config.CiamProperties;
+import com.subasta.ms_auth.application.exception.CiamAuthenticationException;
+import com.subasta.ms_auth.application.port.in.auth.dto.LoginMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;

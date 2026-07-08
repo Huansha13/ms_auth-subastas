@@ -16,6 +16,7 @@ public class LoginAttemptRepository implements ILoginAttemptRepository {
 
     @Override
     public Mono<Void> upsertIncrement(String email) {
+        // language=TSQL
         String sql = """
                 MERGE ESEGURIDAD.SGTM_INTENTOS_LOGIN AS target
                 USING (VALUES (:email)) AS source (EMAIL)
@@ -38,6 +39,7 @@ public class LoginAttemptRepository implements ILoginAttemptRepository {
 
     @Override
     public Mono<Integer> findAttemptsByEmail(String email) {
+        // language=TSQL
         String sql = """
                 SELECT INTENTOS_FALLIDOS
                 FROM ESEGURIDAD.SGTM_INTENTOS_LOGIN
@@ -52,6 +54,7 @@ public class LoginAttemptRepository implements ILoginAttemptRepository {
 
     @Override
     public Mono<Void> deleteByEmail(String email) {
+        // language=TSQL
         String sql = """
                 DELETE FROM ESEGURIDAD.SGTM_INTENTOS_LOGIN
                 WHERE EMAIL = :email

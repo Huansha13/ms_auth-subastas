@@ -1,13 +1,13 @@
 package com.subasta.ms_auth.application.use_case.user;
 
 import com.subasta.ms_auth.application.port.in.user.IChangePasswordUseCase;
+import com.subasta.ms_auth.application.port.out.auth.IPasswordEncoderPort;
 import com.subasta.ms_auth.application.port.out.bd.IUserRepository;
-import com.subasta.ms_auth.application.use_case.user.service.GraphService;
-import com.subasta.ms_auth.shared.annotations.UseCase;
+import com.subasta.ms_auth.application.port.out.graph.IGraphUserClient;
+import com.subasta.ms_auth.application.annotations.UseCase;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Mono;
 
@@ -16,9 +16,9 @@ import reactor.core.publisher.Mono;
 @RequiredArgsConstructor
 public class ChangePasswordUseCase implements IChangePasswordUseCase {
 
-    private final GraphService graphService;
+    private final IGraphUserClient graphUserClient;
     private final IUserRepository userRepository;
-    private final PasswordEncoder passwordEncoder;
+    private final IPasswordEncoderPort passwordEncoderPort;
 
     @Override
     public Mono<Void> execute(String email, String userId, String newPassword) {
@@ -34,14 +34,14 @@ public class ChangePasswordUseCase implements IChangePasswordUseCase {
 
         return userRepository.findByEmail(email)
                 .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "Usuario no encontrado con correo: " + email)))
-                .flatMap(user -> graphService.changeUserPassword(userId, newPassword)
+                .flatMap(user -> graphUserClient.changeUserPassword(userId, newPassword)
                         .doOnSuccess(v -> log.info("Contraseña cambiada correctamente en Azure Tenant"))
                         .doOnError(err -> log.error("Error cambiando contraseña en Azure: {}", err.getMessage()))
 
                         .then(Mono.defer(() -> {
                             log.info("Procediendo a actualizar BD Local...");
 
-                            String encodedPassword = passwordEncoder.encode(newPassword);
+                            String encodedPassword = passwordEncoderPort.encode(newPassword);
 
                             user.setPassword(encodedPassword);
                             user.setUserTenantId(userId);

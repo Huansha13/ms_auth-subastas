@@ -1,7 +1,5 @@
 package com.subasta.ms_auth.domain.user;
 
-import java.util.List;
-
 public class UserAggregate {
     private User user;
     private Long idEmpresa;

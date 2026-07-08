@@ -1,7 +1,7 @@
 package com.subasta.ms_auth.infrastructure.adapter.cache;
 
 import com.subasta.ms_auth.application.port.out.cache.ILoginAttemptCache;
-import com.subasta.ms_auth.shared.AuthProperties;
+import com.subasta.ms_auth.infrastructure.config.AuthProperties;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.stereotype.Component;

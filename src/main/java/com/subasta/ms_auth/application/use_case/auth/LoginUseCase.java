@@ -5,17 +5,17 @@ import com.subasta.ms_auth.application.port.in.auth.dto.LoginCommand;
 import com.subasta.ms_auth.application.port.in.auth.dto.LoginResult;
 import com.subasta.ms_auth.application.port.in.auth.dto.RequestContext;
 import com.subasta.ms_auth.application.port.out.auth.IAzureAdCiamClient;
-import com.subasta.ms_auth.application.port.out.bd.IAuditoriaSesionRepository;
+import com.subasta.ms_auth.application.port.out.bd.IAuditSessionRepository;
 import com.subasta.ms_auth.application.port.out.bd.IUserRepository;
 import com.subasta.ms_auth.application.port.out.cache.ILoginAttemptCache;
 import com.subasta.ms_auth.domain.user.PasswordValidator;
 import com.subasta.ms_auth.domain.user.User;
-import com.subasta.ms_auth.domain.user.auditoria.AuditoriaSesion;
-import com.subasta.ms_auth.domain.user.auditoria.TipoInicioSesion;
-import com.subasta.ms_auth.infrastructure.adapter.auth.CiamAuthenticationException;
-import com.subasta.ms_auth.shared.annotations.UseCase;
-import com.subasta.ms_auth.shared.AuthProperties;
-import com.subasta.ms_auth.shared.LoginMessage;
+import com.subasta.ms_auth.domain.user.auditoria.SessionAudit;
+import com.subasta.ms_auth.domain.user.auditoria.LoginType;
+import com.subasta.ms_auth.application.exception.CiamAuthenticationException;
+import com.subasta.ms_auth.application.annotations.UseCase;
+import com.subasta.ms_auth.infrastructure.config.AuthProperties;
+import com.subasta.ms_auth.application.port.in.auth.dto.LoginMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
@@ -31,7 +31,7 @@ public class LoginUseCase implements ILoginUseCase {
     private final IUserRepository userRepository;
     private final ILoginAttemptCache attemptCache;
     private final IAzureAdCiamClient ciamClient;
-    private final IAuditoriaSesionRepository auditoriaRepository;
+    private final IAuditSessionRepository auditoriaRepository;
     private final AuthProperties authProperties;
 
     @Override
@@ -58,7 +58,7 @@ public class LoginUseCase implements ILoginUseCase {
     }
 
     private Mono<LoginResult> authenticateWithCiam(String email, LoginCommand command,
-                                                   RequestContext context) {
+                                                    RequestContext context) {
         return ciamClient.authenticate(email, command.password())
                 .flatMap(token -> onAuthenticationSuccess(email, context, token))
                 .onErrorResume(CiamAuthenticationException.class, ex ->
@@ -70,10 +70,10 @@ public class LoginUseCase implements ILoginUseCase {
             RequestContext context,
             String token
     ) {
-        String sesionUuid = context.sesionUuid();
+        String sessionUuid = context.sessionUuid();
         return attemptCache.resetAttempts(email)
                 .then(userRepository.findByEmail(email))
-                .flatMap(user -> guardarSesion(email, sesionUuid, context).thenReturn(user))
+                .flatMap(user -> saveSession(email, sessionUuid, context).thenReturn(user))
                 .flatMap(user -> {
                     if (isPasswordExpired(user)) {
                         log.info("[LOGIN] Contraseña vencida para email: {}", email);
@@ -82,19 +82,19 @@ public class LoginUseCase implements ILoginUseCase {
                     }
 
                     log.info("[LOGIN] Login exitoso para email: {}", email);
-                    return Mono.just(LoginResult.success(token, sesionUuid));
+                    return Mono.just(LoginResult.success(token, sessionUuid));
                 })
                 .switchIfEmpty(Mono.defer(() -> {
                     log.warn("[LOGIN] Usuario no encontrado en BD: {}", email);
-                    return guardarSesion(email, sesionUuid, context)
-                            .thenReturn(LoginResult.success(token, sesionUuid));
+                    return saveSession(email, sessionUuid, context)
+                            .thenReturn(LoginResult.success(token, sessionUuid));
                 }));
     }
 
     private Mono<LoginResult> onAuthenticationFailed(String email, RequestContext context) {
-        String sesionUuid = context.sesionUuid();
+        String sessionUuid = context.sessionUuid();
         return attemptCache.incrementAttempts(email)
-                .then(registrarFallo(email, sesionUuid, context, LoginMessage.CREDENCIALES_INCORRECTAS.text()))
+                .then(registrarFallo(email, sessionUuid, context, LoginMessage.CREDENCIALES_INCORRECTAS.text()))
                 .then(attemptCache.getAttempts(email))
                 .flatMap(attempts -> {
                     log.warn("[LOGIN] Fallo autenticación para email: {} (intento {})", email, attempts);
@@ -108,28 +108,28 @@ public class LoginUseCase implements ILoginUseCase {
 
     private Mono<Void> registrarFallo(
             String email,
-            String sesionUuid,
+            String sessionUuid,
             RequestContext context,
             String motivo
     ) {
-        var sesion = new AuditoriaSesion(email, sesionUuid,
+        var audit = new SessionAudit(email, sessionUuid,
                 context != null ? context.direccionIp() : null,
                 context != null ? context.hostname() : null,
-                TipoInicioSesion.ROPC);
-        sesion.marcarFallo(motivo);
-        return auditoriaRepository.save(sesion).then();
+                LoginType.ROPC);
+        audit.marcarFallo(motivo);
+        return auditoriaRepository.save(audit).then();
     }
 
-    private Mono<Void> guardarSesion(
+    private Mono<Void> saveSession(
             String email,
-            String sesionUuid,
+            String sessionUuid,
             RequestContext context
     ) {
-        var sesion = new AuditoriaSesion(email, sesionUuid,
+        var audit = new SessionAudit(email, sessionUuid,
                 context != null ? context.direccionIp() : null,
                 context != null ? context.hostname() : null,
-                TipoInicioSesion.ROPC);
-        return auditoriaRepository.save(sesion).then();
+                LoginType.ROPC);
+        return auditoriaRepository.save(audit).then();
     }
 
     private boolean isPasswordExpired(User user) {

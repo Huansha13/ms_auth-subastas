@@ -6,18 +6,18 @@ import lombok.Getter;
 public class LoginResult {
     private final Status status;
     private final String token;
-    private final String sesionUuid;
+    private final String sessionUuid;
     private final String errorMessage;
 
-    private LoginResult(Status status, String token, String sesionUuid, String errorMessage) {
+    private LoginResult(Status status, String token, String sessionUuid, String errorMessage) {
         this.status = status;
         this.token = token;
-        this.sesionUuid = sesionUuid;
+        this.sessionUuid = sessionUuid;
         this.errorMessage = errorMessage;
     }
 
-    public static LoginResult success(String token, String sesionUuid) {
-        return new LoginResult(Status.SUCCESS, token, sesionUuid, null);
+    public static LoginResult success(String token, String sessionUuid) {
+        return new LoginResult(Status.SUCCESS, token, sessionUuid, null);
     }
 
     public static LoginResult passwordExpired(String errorMessage) {
