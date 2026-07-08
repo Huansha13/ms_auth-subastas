@@ -20,14 +20,15 @@ public class RedisLoginAttemptCache implements ILoginAttemptCache {
     public Mono<Integer> getAttempts(String email) {
         String key = buildKey(email);
         return redis.opsForValue().get(key)
-                .map(Integer::parseInt);
+                .map(Integer::parseInt)
+                .defaultIfEmpty(0);
     }
 
     @Override
-    public Mono<Void> incrementAttempts(String email) {
+    public Mono<Integer> incrementAttempts(String email) {
         String key = buildKey(email);
         return redis.opsForValue().increment(key)
-                .flatMap(count -> redis.expire(key, authProperties.getBlockDuration()).then());
+                .flatMap(count -> redis.expire(key, authProperties.getBlockDuration()).thenReturn(count.intValue()));
     }
 
     @Override

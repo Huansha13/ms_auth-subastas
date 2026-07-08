@@ -1,5 +1,6 @@
 package com.subasta.ms_auth.application.use_case.auth;
 
+import com.subasta.ms_auth.application.util.EmailUtil;
 import com.subasta.ms_auth.application.port.in.auth.ILoginUseCase;
 import com.subasta.ms_auth.application.port.in.auth.dto.LoginCommand;
 import com.subasta.ms_auth.application.port.in.auth.dto.LoginResult;
@@ -8,7 +9,6 @@ import com.subasta.ms_auth.application.port.out.auth.IAzureAdCiamClient;
 import com.subasta.ms_auth.application.port.out.bd.IAuditSessionRepository;
 import com.subasta.ms_auth.application.port.out.bd.IUserRepository;
 import com.subasta.ms_auth.application.port.out.cache.ILoginAttemptCache;
-import com.subasta.ms_auth.domain.user.PasswordValidator;
 import com.subasta.ms_auth.domain.user.User;
 import com.subasta.ms_auth.domain.user.auditoria.SessionAudit;
 import com.subasta.ms_auth.domain.user.auditoria.LoginType;
@@ -39,30 +39,57 @@ public class LoginUseCase implements ILoginUseCase {
         if (command.email() == null || command.email().isBlank()) {
             return Mono.just(LoginResult.invalidCredentials(LoginMessage.CREDENCIALES_INVALIDAS.text()));
         }
-        String normalizedEmail = command.email().trim().toLowerCase();
+        String email = EmailUtil.normalize(command.email());
 
-        if (!PasswordValidator.isValid(command.password())) {
-            return registrarFallo(normalizedEmail, null, context, LoginMessage.PASSWORD_FORMATO_INVALIDO.text())
-                    .thenReturn(LoginResult.invalidCredentials(LoginMessage.CREDENCIALES_INVALIDAS.text()));
+        if (!EmailUtil.isValid(email)) {
+            log.warn("[LOGIN] Formato de email inválido: {}", email);
+            return Mono.just(LoginResult.invalidCredentials(LoginMessage.CREDENCIALES_INVALIDAS.text()));
         }
 
-        return attemptCache.isBlocked(normalizedEmail)
+        return userRepository.findByEmail(email)
+                .flatMap(user -> userRepository.isEnabled(email)
+                .flatMap(enabled -> {
+                    if (enabled.equals(Boolean.FALSE)) {
+                        log.warn("[LOGIN] Usuario inhabilitado: {}", email);
+                        return userRepository.findBloqueadoPorIntentos(email)
+                                .map(bloqueadoPorIntentos -> Boolean.TRUE.equals(bloqueadoPorIntentos)
+                                        ? LoginMessage.BLOQUEADO_POR_INTENTOS.text()
+                                        : LoginMessage.USUARIO_INHABILITADO.text())
+                                .flatMap(msg -> Mono.just(LoginResult.blocked(msg)));
+                    }
+
+                    return checkAttemptCacheAndProceed(email, command, context);
+                }))
+                .switchIfEmpty(Mono.defer(() -> {
+                    log.warn("[LOGIN] Usuario no encontrado: {}", email);
+                    return Mono.just(LoginResult.invalidCredentials(LoginMessage.USUARIO_NO_ENCONTRADO.text()));
+                }));
+    }
+
+    private Mono<LoginResult> checkAttemptCacheAndProceed(
+            String email,
+            LoginCommand command,
+            RequestContext context
+    ) {
+        return attemptCache.isBlocked(email)
                 .flatMap(blocked -> {
                     if (blocked.equals(Boolean.TRUE)) {
-                        log.warn("[LOGIN] Cuenta bloqueada por intentos fallidos: {}", normalizedEmail);
-                        return Mono.just(LoginResult.blocked(
-                                LoginMessage.CUENTA_BLOQUEADA.text()));
+                        log.warn("[LOGIN] Cuenta bloqueada por intentos fallidos: {}", email);
+                        return userRepository.disableUser(email)
+                                .then(Mono.just(LoginResult.blocked(LoginMessage.CUENTA_BLOQUEADA.text())));
                     }
-                    return authenticateWithCiam(normalizedEmail, command, context);
+                    return authenticateWithCiam(email, command, context);
                 });
     }
 
     private Mono<LoginResult> authenticateWithCiam(String email, LoginCommand command,
-                                                    RequestContext context) {
+                                                   RequestContext context) {
         return ciamClient.authenticate(email, command.password())
                 .flatMap(token -> onAuthenticationSuccess(email, context, token))
-                .onErrorResume(CiamAuthenticationException.class, ex ->
-                        onAuthenticationFailed(email, context));
+                .onErrorResume(
+                        CiamAuthenticationException.class, ex ->
+                                onAuthenticationFailed(email, context)
+                );
     }
 
     private Mono<LoginResult> onAuthenticationSuccess(
@@ -77,8 +104,7 @@ public class LoginUseCase implements ILoginUseCase {
                 .flatMap(user -> {
                     if (isPasswordExpired(user)) {
                         log.info("[LOGIN] Contraseña vencida para email: {}", email);
-                        return Mono.just(LoginResult.passwordExpired(
-                                LoginMessage.PASSWORD_EXPIRADA.text()));
+                        return Mono.just(LoginResult.passwordExpired(LoginMessage.PASSWORD_EXPIRADA.text()));
                     }
 
                     log.info("[LOGIN] Login exitoso para email: {}", email);
@@ -94,15 +120,19 @@ public class LoginUseCase implements ILoginUseCase {
     private Mono<LoginResult> onAuthenticationFailed(String email, RequestContext context) {
         String sessionUuid = context.sessionUuid();
         return attemptCache.incrementAttempts(email)
-                .then(registrarFallo(email, sessionUuid, context, LoginMessage.CREDENCIALES_INCORRECTAS.text()))
-                .then(attemptCache.getAttempts(email))
                 .flatMap(attempts -> {
                     log.warn("[LOGIN] Fallo autenticación para email: {} (intento {})", email, attempts);
-                    if (attempts > authProperties.getMaxAttempts()) {
-                        return Mono.just(LoginResult.blocked(
-                                LoginMessage.CUENTA_BLOQUEADA.text()));
-                    }
-                    return Mono.just(LoginResult.invalidCredentials(LoginMessage.CREDENCIALES_INVALIDAS.text()));
+                    log.warn("[LOGIN] maxAttempts={}, condition={}", authProperties.getMaxAttempts(), attempts > authProperties.getMaxAttempts());
+                    return registrarFallo(email, sessionUuid, context, LoginMessage.CREDENCIALES_INCORRECTAS.text())
+                            .then(Mono.defer(() -> {
+                                if (attempts > authProperties.getMaxAttempts()) {
+                                    log.warn("[LOGIN] BLOQUEANDO usuario en BD: {}", email);
+                                    return userRepository.disableUser(email)
+                                            .then(Mono.just(LoginResult.blocked(
+                                                    LoginMessage.CUENTA_BLOQUEADA.text())));
+                                }
+                                return Mono.just(LoginResult.invalidCredentials(LoginMessage.CREDENCIALES_INVALIDAS.text()));
+                            }));
                 });
     }
 
@@ -133,7 +163,7 @@ public class LoginUseCase implements ILoginUseCase {
     }
 
     private boolean isPasswordExpired(User user) {
-        LocalDateTime lastChange = user.getFechaModificacion();
+        LocalDateTime lastChange = user.getFechaUltimoCambioPassword();
         if (lastChange == null) {
             lastChange = user.getFechaCreacion();
         }

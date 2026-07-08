@@ -71,6 +71,9 @@ public class UserEntity {
     @Column("FECHAMODIFICACION")
     private LocalDateTime fechaModificacion;
 
+    @Column("FECHAULTIMOCAMBIOPASSWORD")
+    private LocalDateTime fechaUltimoCambioPassword;
+
     @Column("HABILITADO")
     private Integer habilitado;
 

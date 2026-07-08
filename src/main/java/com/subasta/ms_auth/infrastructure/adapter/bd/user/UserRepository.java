@@ -17,33 +17,15 @@ public class UserRepository implements IUserRepository {
     private final DatabaseClient databaseClient;
 
     @Override
-    public Mono<User> findById(Long id) {
-        String sql = """
-            SELECT ID, NOMBRES, APPATERNO, APMATERNO,
-                   IDDOCUMENTOIDENTIDAD, NRODOCUMENTOIDENTIDAD, CARGO,
-                   LOGIN, PASSWORD, EMAILALTERNATIVO, TELEFONO, ANEXO,
-                   NOTIFICAREMAIL, NOTIFICAREMAILALT, LOGINERP,
-                   CREADOPOR, FECHACREACION, MODIFICADOPOR, FECHAMODIFICACION,
-                   HABILITADO, USER_TENANT_ID, IDEMPRESA
-            FROM ESEGURIDAD.SGTM_USUARIO
-            WHERE ID = :id
-        """;
-        return databaseClient.sql(sql)
-                .bind("id", id)
-                .map((row, meta) -> mapRow(row))
-                .one()
-                .map(UserEntityMapper::toDomain);
-    }
-
-    @Override
     public Mono<User> findByEmail(String email) {
+        // language=TSQL
         String sql = """
-            SELECT ID, NOMBRES, APPATERNO, APMATERNO,
-                   IDDOCUMENTOIDENTIDAD, NRODOCUMENTOIDENTIDAD, CARGO,
-                   LOGIN, PASSWORD, EMAILALTERNATIVO, TELEFONO, ANEXO,
-                   NOTIFICAREMAIL, NOTIFICAREMAILALT, LOGINERP,
-                   CREADOPOR, FECHACREACION, MODIFICADOPOR, FECHAMODIFICACION,
-                   HABILITADO, USER_TENANT_ID, IDEMPRESA
+            SELECT ID,
+                   MODIFICADOPOR,
+                   FECHACREACION,
+                   FECHAMODIFICACION,
+                   FECHAULTIMOCAMBIOPASSWORD,
+                   USER_TENANT_ID
             FROM ESEGURIDAD.SGTM_USUARIO
             WHERE LOGIN = :email
         """;
@@ -55,54 +37,109 @@ public class UserRepository implements IUserRepository {
     }
 
     @Override
-    public Mono<User> findByLogin(String correo) {
-        return findByEmail(correo);
-    }
-
-    @Override
     public Mono<User> update(User user) {
+        // language=TSQL
         String sql = """
             UPDATE ESEGURIDAD.SGTM_USUARIO
             SET PASSWORD = :password,
                 MODIFICADOPOR = :modificadoPor,
-                FECHAMODIFICACION = :fechaModificacion
+                FECHAMODIFICACION = :fechaModificacion,
+                FECHAULTIMOCAMBIOPASSWORD = :fechaUltimoCambioPassword
             WHERE ID = :id
         """;
         return databaseClient.sql(sql)
                 .bind("id", user.getId())
                 .bind("password", user.getPassword())
                 .bind("modificadoPor", user.getModificadoPor())
-                .bind("fechaModificacion", user.getFechaModificacion() != null
-                        ? user.getFechaModificacion() : LocalDateTime.now())
+                .bind("fechaModificacion",  LocalDateTime.now())
+                .bind("fechaUltimoCambioPassword", LocalDateTime.now())
                 .fetch()
                 .rowsUpdated()
                 .thenReturn(user);
     }
 
+    @Override
+    public Mono<Boolean> isEnabled(String email) {
+        // language=TSQL
+        String sql = """
+            SELECT HABILITADO
+            FROM ESEGURIDAD.SGTM_USUARIO
+            WHERE LOGIN = :email
+        """;
+        return databaseClient.sql(sql)
+                .bind("email", email)
+                .map((row, meta) -> {
+                    Integer h = row.get("HABILITADO", Integer.class);
+                    return h != null && h == 1;
+                })
+                .one()
+                .defaultIfEmpty(true);
+    }
+
+    @Override
+    public Mono<Void> disableUser(String email) {
+        // language=TSQL
+        String sql = """
+            UPDATE ESEGURIDAD.SGTM_USUARIO
+            SET HABILITADO = 0,
+                BLOQUEADO_POR_INTENTOS = 1,
+                MODIFICADOPOR = 'SYSTEMA',
+                FECHAMODIFICACION = :fechaModificacion
+            WHERE LOGIN = :email
+        """;
+        return databaseClient.sql(sql)
+                .bind("email", email)
+                .bind("fechaModificacion", LocalDateTime.now())
+                .fetch()
+                .rowsUpdated()
+                .doOnNext(rows -> log.warn("[USER-DISABLE] Filas afectadas: {} para email: {}", rows, email))
+                .then();
+    }
+
+    @Override
+    public Mono<Boolean> findBloqueadoPorIntentos(String email) {
+        // language=TSQL
+        String sql = """
+            SELECT BLOQUEADO_POR_INTENTOS
+            FROM ESEGURIDAD.SGTM_USUARIO
+            WHERE LOGIN = :email
+        """;
+        return databaseClient.sql(sql)
+                .bind("email", email)
+                .map((row, meta) -> {
+                    Integer v = row.get("BLOQUEADO_POR_INTENTOS", Integer.class);
+                    return v != null && v == 1;
+                })
+                .one()
+                .defaultIfEmpty(false);
+    }
+
+    /*@Override
+    public Mono<Void> enableUser(String email) {
+        // language=TSQL
+        String sql = """
+            UPDATE ESEGURIDAD.SGTM_USUARIO
+            SET HABILITADO = 1,
+                MODIFICADOPOR = 'SISTEMA',
+                FECHAMODIFICACION = :fechaModificacion
+            WHERE LOGIN = :email
+        """;
+        return databaseClient.sql(sql)
+                .bind("email", email)
+                .bind("fechaModificacion", LocalDateTime.now())
+                .fetch()
+                .rowsUpdated()
+                .then();
+    }*/
+
     private UserEntity mapRow(io.r2dbc.spi.Row row) {
         UserEntity user = new UserEntity();
         user.setId(row.get("ID", Long.class));
-        user.setNombres(row.get("NOMBRES", String.class));
-        user.setApellidoPaterno(row.get("APPATERNO", String.class));
-        user.setApellidoMaterno(row.get("APMATERNO", String.class));
-        user.setTipoDocumento(row.get("IDDOCUMENTOIDENTIDAD", String.class));
-        user.setNumeroDocumento(row.get("NRODOCUMENTOIDENTIDAD", String.class));
-        user.setCargo(row.get("CARGO", String.class));
-        user.setUsuarioPortal(row.get("LOGIN", String.class));
-        user.setPassword(row.get("PASSWORD", String.class));
-        user.setCorreoAlternativo(row.get("EMAILALTERNATIVO", String.class));
-        user.setTelefono(row.get("TELEFONO", String.class));
-        user.setAnexo(row.get("ANEXO", String.class));
-        user.setNotificarEmail(row.get("NOTIFICAREMAIL", Integer.class));
-        user.setNotificarEmailAlt(row.get("NOTIFICAREMAILALT", Integer.class));
-        user.setUsuarioErp(row.get("LOGINERP", String.class));
-        user.setCreadoPor(row.get("CREADOPOR", String.class));
-        user.setFechaCreacion(row.get("FECHACREACION", LocalDateTime.class));
         user.setModificadoPor(row.get("MODIFICADOPOR", String.class));
+        user.setFechaCreacion(row.get("FECHACREACION", LocalDateTime.class));
         user.setFechaModificacion(row.get("FECHAMODIFICACION", LocalDateTime.class));
-        user.setHabilitado(row.get("HABILITADO", Integer.class));
+        user.setFechaUltimoCambioPassword(row.get("FECHAULTIMOCAMBIOPASSWORD", LocalDateTime.class));
         user.setUserTenantId(row.get("USER_TENANT_ID", String.class));
-        user.setIdEmpresa(row.get("IDEMPRESA", Long.class));
         return user;
     }
 }
