@@ -8,7 +8,7 @@ public enum LoginMessage {
     CREDENCIALES_INCORRECTAS("Credenciales incorrectas", "CREDENCIALES_INVALIDAS"),
     CUENTA_BLOQUEADA("Cuenta bloqueada por múltiples intentos fallidos de inicio de sesión. Contacte al administrador.", "CUENTA_BLOQUEADA"),
     PASSWORD_EXPIRADA("Su contraseña ha expirado. Debe cambiarla para continuar.", null),
-    USUARIO_INHABILITADO("Cuenta deshabilitada. Contacte al administrador.", "CUENTA_BLOQUEADA"),
+    USUARIO_INHABILITADO("Tu cuenta está inhabilitada. Por favor, contacta a soporte para más detalles.", "USUARIO_INHABILITADO"),
     BLOQUEADO_POR_INTENTOS("Cuenta bloqueada por múltiples intentos fallidos de inicio de sesión. Contacte al administrador.", "CUENTA_BLOQUEADA"),
     ERROR_INTERNO("Error interno del servidor", "ERROR_INTERNO");
 

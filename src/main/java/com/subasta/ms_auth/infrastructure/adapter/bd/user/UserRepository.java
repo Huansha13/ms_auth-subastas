@@ -1,6 +1,7 @@
 package com.subasta.ms_auth.infrastructure.adapter.bd.user;
 
 import com.subasta.ms_auth.application.port.out.bd.IUserRepository;
+import com.subasta.ms_auth.domain.user.LoginUserInfo;
 import com.subasta.ms_auth.domain.user.User;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -59,21 +60,32 @@ public class UserRepository implements IUserRepository {
     }
 
     @Override
-    public Mono<Boolean> isEnabled(String email) {
+    public Mono<LoginUserInfo> findLoginInfoByEmail(String email) {
         // language=TSQL
         String sql = """
-            SELECT HABILITADO
+            SELECT ID,
+                   HABILITADO,
+                   BLOQUEADO_POR_INTENTOS,
+                   FECHAULTIMOCAMBIOPASSWORD,
+                   FECHACREACION
             FROM ESEGURIDAD.SGTM_USUARIO
             WHERE LOGIN = :email
         """;
         return databaseClient.sql(sql)
                 .bind("email", email)
                 .map((row, meta) -> {
+                    LoginUserInfo info = new LoginUserInfo();
                     Integer h = row.get("HABILITADO", Integer.class);
-                    return h != null && h == 1;
+                    Integer b = row.get("BLOQUEADO_POR_INTENTOS", Integer.class);
+
+                    info.setId(row.get("ID", Long.class));
+                    info.setHabilitado(h != null && h == 1);
+                    info.setBloqueadoPorIntentos(b != null && b == 1);
+                    info.setFechaUltimoCambioPassword(row.get("FECHAULTIMOCAMBIOPASSWORD", LocalDateTime.class));
+                    info.setFechaCreacion(row.get("FECHACREACION", LocalDateTime.class));
+                    return info;
                 })
-                .one()
-                .defaultIfEmpty(true);
+                .one();
     }
 
     @Override
@@ -94,24 +106,6 @@ public class UserRepository implements IUserRepository {
                 .rowsUpdated()
                 .doOnNext(rows -> log.warn("[USER-DISABLE] Filas afectadas: {} para email: {}", rows, email))
                 .then();
-    }
-
-    @Override
-    public Mono<Boolean> findBloqueadoPorIntentos(String email) {
-        // language=TSQL
-        String sql = """
-            SELECT BLOQUEADO_POR_INTENTOS
-            FROM ESEGURIDAD.SGTM_USUARIO
-            WHERE LOGIN = :email
-        """;
-        return databaseClient.sql(sql)
-                .bind("email", email)
-                .map((row, meta) -> {
-                    Integer v = row.get("BLOQUEADO_POR_INTENTOS", Integer.class);
-                    return v != null && v == 1;
-                })
-                .one()
-                .defaultIfEmpty(false);
     }
 
     /*@Override
